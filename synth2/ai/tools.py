@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 from .. import score as score_mod
 from ..engine.expression import STYLES, Style, get_style
-from ..phonemes import english, japanese, lyric_phonemes, parse_phoneme_string, split_lyrics
+from ..phonemes import english, japanese, lyric_phonemes, parse_phoneme_string, resolve_notes, split_lyrics
 from ..phonemes.inventory import PHONEMES
 from ..project import CURVE_SPECS, NOTE_ATTRIBUTES, Note, Project, Track, _new_id, iter_active_tracks
 from ..timing import TempoPoint, midi_to_note, note_to_midi, parse_duration
@@ -875,8 +875,8 @@ VOCAL_GUIDE = (
     "role (lead, double, harmony, answer, adlib, crowd), so the neural engine sings it and the mixer places it "
     "the right way. Ad-libs (shouts, laughs, 'hey', 'oh yeah') never go on the lead's track: they go on their "
     "own track with role 'adlib'. Do not mix sung lines, rap and shouts, or two voice settings, on one track. "
-    f"Words: lines faster than about {FAST_LYRICS_PER_S:g} syllables per second are not understood on the neural "
-    "engine; give fast passages fewer words or longer notes.")
+    f"Words: check lines faster than about {FAST_LYRICS_PER_S:g} syllables per second by ear on the neural "
+    "engine. Try style=rapid with role=lead, fewer words or longer notes.")
 
 
 def check_engine(spec, what: str = "engine") -> str:
@@ -1211,7 +1211,7 @@ def _list_engines_tool(s: Session, a: dict) -> dict:
 
 
 @_tool("list_styles", """
-List the automatic-expression styles (pop, ballad, rock, jazz, rnb, robotic, soft, classical, flat). A style
+List the automatic-expression styles (pop, ballad, rock, jazz, rnb, rapid, robotic, soft, classical, flat). A style
 generates portamento, scoops, falls, vibrato, drift, phrase dynamics and breaths from the notes. Also returns the
 style parameter names you can override per track with apply_expression(style_overrides=...). Set
 include_parameters=true to get every style's full parameter values.
@@ -2147,7 +2147,7 @@ def _clear_curve(s: Session, a: dict) -> dict:
 
 @_tool("apply_expression", """
 Shape the performance of a track:
-- style: the automatic-expression preset (pop, ballad, rock, jazz, rnb, robotic, soft, classical, flat; see
+- style: the automatic-expression preset (pop, ballad, rock, jazz, rnb, rapid, robotic, soft, classical, flat; see
   list_styles). It generates glides, scoops, falls, vibrato, drift, phrase dynamics and breaths.
 - style_overrides: tweak style parameters for this track, e.g. {"vibrato_depth": 1.4, "scoop": 0.2, "fall": 0,
   "transition": 0.06} (units in list_styles; merged with previous overrides; null removes one;
@@ -2636,9 +2636,10 @@ def _check_project(s: Session, a: dict) -> dict:
         fast = _fast_passages(t, notes, b2s)
         if fast and (eng.get("engine") or "").startswith("neural"):
             rate, first = max(r for r, _ in fast), min((n for _, n in fast), key=lambda n: n.onset)
-            add("warning", f"{len(fast)} passage(s) are sung faster than {FAST_LYRICS_PER_S:g} syllables per second "
-                           f"(up to {rate:.1f}/s; the first starts at beat {first.onset:g}): the neural engine will "
-                           f"not pronounce them clearly. Use fewer words, longer notes or a slower tempo there",
+            unit = "sung nuclei" if t.language == "ja" else "syllables"
+            add("warning", f"{len(fast)} passage(s) exceed the {FAST_LYRICS_PER_S:g} {unit} per second guideline "
+                           f"(up to {rate:.1f}/s, the first starts at beat {first.onset:g}). Check articulation by ear. "
+                           "Try style=rapid, fewer words or longer notes.",
                 t, [x[1].id for x in fast])
         if key is not None:
             out_key = [n for n in notes if n.pitch % 12 not in key.scale]
@@ -2658,6 +2659,16 @@ FAST_WINDOW = 6  # syllables a passage must have to be judged
 def _syllables(track: Track, notes: list[Note]) -> list[tuple[Note, int]]:
     """``(note, syllables sung on it)`` for every note that starts a syllable (no melismas, no breaths)."""
     out = []
+    if track.language == "ja":
+        # Count actual nuclei, including ん and multi-mora notes. Neither a held
+        # vowel nor a standalone っ creates another sung attack.
+        try:
+            syllables = resolve_notes(notes, track.language)
+        except ValueError:
+            # Invalid explicit phones are already reported by check_project.
+            pass
+        else:
+            return [(n, count) for n, syl in zip(notes, syllables) if (count := len(syl.vowel_positions))]
     for i, n in enumerate(notes):
         lyr = (n.lyric or "").strip()
         if lyr in ("", "-", "~") or lyr.lower() in ("br", "breath"):
