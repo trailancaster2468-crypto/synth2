@@ -1563,3 +1563,19 @@ def test_two_renders_at_the_same_time_give_what_they_give_alone(fake, monkeypatc
             assert np.array_equal(res.audio, want.audio)
             assert {k: v["role"] for k, v in res.report["mix"]["vocal_strips"].items()} == \
                 {k: v["role"] for k, v in want.report["mix"]["vocal_strips"].items()}
+
+
+def test_rapid_neural_japanese_alignment_and_overrides(fake):
+    from synth2.neural.presets import track_preset
+
+    p, tr = song("tempo: 156\ntrack: Lead voice=nova style=rapid lang=ja role=lead\n"
+                 "r q D5 e へ C#5 s ん B4 e ぴ A4 s ん B4 e き A4 e. ぼ D5 q - r s")
+    audio, rep = sing(p, tr)
+    assert np.isfinite(audio).all() and rep["neural"]["pitch"] == "expression"
+    assert rep["neural"]["dial"] == "crisp" and track_preset(tr).breath() is None
+    layout = rep["neural"]["alignment"][0]
+    assert sum(layout["vowels"]) == 6
+    assert min(d for d, v in zip(layout["frames"], layout["vowels"]) if v) >= int(0.048 / FRAME)
+    tr.voice_params.update({"neural.expr": 0.8, "neural.breaths": 1, "neural.dial": 1})
+    preset = track_preset(tr)
+    assert preset.expr == 0.8 and preset.breath() and preset.dial == "balanced"

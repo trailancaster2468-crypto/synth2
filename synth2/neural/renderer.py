@@ -347,7 +347,12 @@ class NeuralBackend:
                        cons_floor=preset.cons_floor, vowel_breath_db=preset.vowel_breath_db,
                        cons_gain=preset.cons_gain, cons_gain_hf=preset.cons_gain_hf)
         if not hits_mode:  # a hit has its own consonant options (adlib.py) and no breath
-            opts = replace(opts, cons_cap=preset.cons_cap, cons_cap_keep=preset.cons_cap_keep,
+            from ..engine.planner import RAPID_VOWEL
+
+            # The duration model realigns independently of the formant planner. Apply
+            # the same vowel budget here, before quantisation and burst recovery.
+            opts = replace(opts, min_vowel=RAPID_VOWEL if style.name == "rapid" else None,
+                           cons_cap=preset.cons_cap, cons_cap_keep=preset.cons_cap_keep,
                            cons_cap_share=preset.cons_cap_share, onset_keep=preset.onset_keep, burst=preset.burst,
                            breath_db=breath["breathiness"] if breath else None,
                            min_breath=breath["min_len"] if breath else 0.0)

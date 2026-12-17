@@ -308,4 +308,8 @@ def track_preset(track) -> VoicePreset:
     from ..engine.vocal_chain import parse_role
 
     role = parse_role(getattr(track, "role", ""))[0]
-    return preset_for(track.voice, {**ROLE_PARAMS.get(role, {}), **(track.voice_params or {})})
+    params = dict(ROLE_PARAMS.get(role, {}))
+    if getattr(track, "style", "") == "rapid" and role != "adlib":
+        # Use the score's fast transitions, including user pitch/vibrato edits.
+        params.update({"neural.expr": 0.0, "neural.breaths": 0.0, "neural.dial": 2.0})
+    return preset_for(track.voice, {**params, **(track.voice_params or {})})

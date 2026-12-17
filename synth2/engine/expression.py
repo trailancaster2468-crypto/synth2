@@ -10,7 +10,7 @@ Turns a flat sequence of notes into a human-like performance:
 
 The behaviour is controlled by named :class:`Style` presets (``pop``,
 ``ballad``, ``rock``, ``jazz``, ``robotic``, ``soft``, ``classical``,
-``rnb``) and can be overridden per note via note attributes.
+``rnb``, ``rapid``, ``flat``) and can be overridden per note via note attributes.
 """
 from __future__ import annotations
 
@@ -69,6 +69,13 @@ STYLES: dict[str, Style] = {s.name: s for s in [
     Style("rnb", "R&B: smooth wide glides, expressive scoops and controlled vibrato.",
           transition=0.14, overshoot=0.1, preparation=0.05, scoop=0.8, scoop_time=0.11, fall=0.8,
           vibrato_depth=1.05, vibrato_start=0.32, breathiness=0.1, end_breathiness=0.35),
+    Style("rapid", "Fast electronic pop: tight pitch snaps, short onsets and light vibrato. "
+          "Use role=lead for lead-keyed mixing.",
+          transition=0.033, transition_offset=-0.42, overshoot=0.025, preparation=0.0,
+          scoop=0.24, scoop_time=0.045, fall=0.22, fall_time=0.055, drift_cents=2.0,
+          vibrato_depth=0.48, vibrato_start=0.34, vibrato_fade=0.14, vibrato_min_note=0.48,
+          phrase_arc_db=0.7, note_swell_db=0.4, end_taper_db=1.25, pitch_loudness=0.12,
+          pitch_tension=0.012, tension=0.12, breathiness=-0.08, end_breathiness=0.06, auto_breath=False),
     Style("robotic", "Classic vocaloid / machine tuning: instant pitch snaps, no drift, steady tone.",
           transition=0.025, transition_offset=-0.5, overshoot=0.0, preparation=0.0, scoop=0.0, fall=0.0,
           vibrato_depth=0.6, vibrato_start=0.45, vibrato_fade=0.15, vibrato_min_note=0.6, drift_cents=0.0,

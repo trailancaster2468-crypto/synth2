@@ -177,6 +177,19 @@ The report of a track carries `bank`, `credits`, `role` and `neural`: `pitch` (`
 `alignment` (per phrase: first frame, phonemes, their lengths in frames, which start a
 note; `frame_s` is the frame length), `hits` in ad-lib mode and the seconds spent per model.
 
+### Rapid style
+
+`style=rapid` defaults to the score pitch curve, crisp articulation and no
+automatic breaths for sung tracks. Explicit `neural.expr`, `neural.dial` and
+`neural.breaths` settings take priority. Before frame rounding, alignment reserves
+up to 48 ms for the vowel or syllabic nasal, capped at half of the group's time.
+The duration grid and release recovery still use the selected voicebank.
+Ad-lib hits retain their own alignment.
+
+When a rapid track has `role=lead`, the mixer uses the loudest active lead
+at each instant to detect short gaps. For automatic balance the reference
+is the combined lead signal. See the README for the overlap and reverb controls.
+
 ### The dial
 
 One named setting decides how the consonants are sung. The user's choice by ear is
@@ -392,7 +405,8 @@ seed. Raise `ENGINE_VERSION` when the same inputs give other audio.
   short bursts and sibilants between vowels; stop bursts in slow passages at `balanced`
   and `crisp` measure 9 to 10 dB over the bank's sample songs. `neural.cons_gain.stop`
   with `neural.cons_gain.hf` takes them down at the source.
-- No duck of the doubles and the harmony keyed by the lead's own stop closures.
+- Rapid mixing infers brief closures from level dips in the lead. It cannot
+  distinguish a quiet syllable from a stop by phoneme identity.
 - The crowd's second takes (each voice doubled by a detuned, late take of its own) are
   not made by the role; write a second track.
 - In ad-lib mode the timbre curves are read at each hit's start, not along it, and the

@@ -1277,6 +1277,7 @@ class Source:
     vocal_role: str = ""
     dial: str = ""
     copy_of: str | None = None
+    rapid: bool = False
 
 
 SPARSE_BLOCK = 1024  # samples per block when audio is cut into its sounding segments
@@ -1446,7 +1447,7 @@ class MixResult:
     groups: dict[str, str]  # key -> "vocal" | "backing"
     dry: np.ndarray  # (n, 2) float32 sum of the stems
     wet: np.ndarray  # (n, 2) float64 reverb + delay returns (not in any stem)
-    vocal_activity: np.ndarray | None  # grid activity of the vocal bus
+    vocal_activity: np.ndarray | None  # activity of the lead group in rapid mode, else the vocal bus
     info: dict
 
 
@@ -1705,6 +1706,33 @@ def _band_job(s: Source, sr: int, n: int, S: "_Settings", band_mode: bool, maste
     return {"stem": Sparse.from_dense(st, SILENCE), "send": send, "info": sinfo}
 
 
+def _rapid_key(leads: list[Source], sr: int, nb: int,
+               threshold: float) -> tuple[np.ndarray, np.ndarray] | None:
+    """Short lead activity and gain reduction for overlapping vocal layers, on the 1 ms grid.
+
+    Detect each take separately so opposite polarities cannot cancel. A short valley
+    bracketed by sung frames is a potential stop closure, unlike a rest or phrase end.
+    """
+    level = np.full(nb, -200.0)
+    enabled = False
+    for src in leads:
+        db = detector_db(_dense(src.audio), sr, "rms", 0.006)
+        db += src.gain_db + float(src.overrides.get("gain_db", 0.0))
+        np.maximum(level[:len(db)], db, out=level[:len(db)])
+        if src.rapid and np.any(db > threshold):
+            enabled = True
+    if not enabled:
+        return None
+    gate = np.clip((level - threshold) / 9.0, 0.0, 1.0)
+    # Look ahead 4 ms for initial consonants. Release within a sixteenth at 156 bpm.
+    active = ar_smooth(_sliding_max(gate, 5, forward=True), 3, 45, start=0.0)
+    nearby = np.minimum(_sliding_max(level, 45), _sliding_max(level, 45, forward=True))
+    closure = np.clip((nearby - level - 10.0) / 15.0, 0.0, 1.0)
+    closure *= np.clip((nearby - threshold) / 9.0, 0.0, 1.0)
+    reduction = 1.5 * active + 4.5 * _moving_mean(closure, 9)
+    return active, reduction
+
+
 def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: Any, kicks: Sequence[float] = (),
                 bpm: float = 120.0, reverb_room: float = 0.55, reverb_wet: float = 1.0,
                 progress=None, threads: int | None = None, fixed: dict | None = None,
@@ -1722,6 +1750,8 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
     (:data:`SPREAD_TAPS`: stereo for a mono stem, its mono sum unchanged), one FFT pass -> role
     compressor -> kick sidechain duck (stems flagged ``sidechain``) -> vocal-keyed ducking and a
     1.5-4 kHz carve of the mid -> gain -> instrument bus (auto vocal balance, bus compressor).
+    With a rapid lead, the lead group keys the band and returns. Doubles and harmonies
+    yield during sung lines and more deeply inside short gaps between syllables.
     The master EQ is folded into every source.
     ``settings`` is a ``MasterSettings`` (missing fields fall back to defaults). Sources are
     processed on :func:`mix_threads` threads and summed in order (the result does not depend on
@@ -1753,10 +1783,15 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
     done = 0
     roles: dict = {}
     env = None
+    focus = None
     if vocals:
         from . import vocal_chain
 
         if S.vocal_chain:
+            leads = [s for s in vocals if vocal_chain.parse_role(s.vocal_role)[0] == "lead"
+                     and s.overrides.get("chain", True)]
+            if any(s.rapid for s in leads):
+                focus = _rapid_key(leads, sr, nb, S.activity_threshold_db)
             roles = {s.key: r for s in vocals
                      if s.overrides.get("chain", True) and (r := vocal_chain.source_role(s)) is not None}
         ducked = any(vocal_chain.ROLE_FX.get(r["role"], {}).get("duck_db") for r in roles.values()) \
@@ -1764,12 +1799,29 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
         if ducked:  # where the lead sings: what the ad-libs, the crowd and tracks with fx.duck_db duck under
             env = vocal_chain.leads_env(((_dense(s.audio), s.gain_db) for s in vocals
                                          if vocal_chain.parse_role(s.vocal_role)[0] == "lead"), sr, n)
+    if focus is not None:
+        lead_act, layer_db = focus
+        layer_gain = None
+        lead_mid = np.zeros(n, np.float32)
+        info["rapid"] = {}
     for s, r in zip(vocals, _run_jobs(lambda s: _vocal_job(s, sr, n, S, band_mode, master_eq, roles.get(s.key), env),
                                       vocals, threads)):
         done += 1
         if progress:
             progress(done / max(1, len(sources)), f"mixed {s.name}")
         st, y, g = r["stem"], r["mono"], r["g"]
+        if focus is not None and s.overrides.get("chain", True):
+            role = vocal_chain.parse_role(s.vocal_role)[0]
+            if role == "lead":
+                for a, seg in st.segments:
+                    lead_mid[a:a + len(seg)] += 0.5 * (seg[:, 0] + seg[:, 1])
+            elif role in ("double", "harmony") and "duck_db" not in (s.overrides.get("fx") or {}):
+                # Scale before summing, including both sends. Explicit duck settings win.
+                if layer_gain is None:
+                    layer_gain = grid_to_samples(db_to_gain(-layer_db), n, hop, np.float32)
+                    info["rapid"]["layer_reduction_max_db"] = _r(layer_db.max())
+                st.scale(layer_gain)
+                y.scale(layer_gain)
         st.add_to(vocal_bus)
         rs = float(s.overrides.get("reverb", s.reverb_send * r.get("reverb_scale", 1.0)))
         if rs > 0:
@@ -1787,7 +1839,11 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
     if vinfo:
         info["vocal_strips"] = vinfo
     have_vocals = bool(vocals) and bool(np.any(vocal_bus))
-    act = activity(vocal_bus, sr, threshold_db=S.activity_threshold_db) if have_vocals else np.zeros(nb)
+    if focus is not None:
+        del layer_gain
+        act = lead_act
+    else:
+        act = activity(vocal_bus, sr, threshold_db=S.activity_threshold_db) if have_vocals else np.zeros(nb)
     act = act[:nb] if len(act) >= nb else np.pad(act, (0, nb - len(act)))
 
     # ---------------------------------------------------------------- backing stems
@@ -1841,7 +1897,10 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
         info["band_bus_gr_max_db"] = _r(-bus_env.min())
         info["bus_threshold_db"] = float(thr)
     if have_band and have_vocals:
-        pv = _bp_power(vocal_bus.mean(axis=1), sr, *VBR_BAND)
+        # A loud stack should not turn up the band against the lead.
+        ref = lead_mid if focus is not None else vocal_bus.mean(axis=1)
+        pv = _bp_power(ref, sr, *VBR_BAND)
+        del ref
         pb = _bp_power(band_bus.mean(axis=1), sr, *VBR_BAND)
         pb = pb * db_to_gain(2 * bus_env[:len(pb)])
         vbr_before = _vbr(pv, pb, act)
@@ -1860,6 +1919,14 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
         if have_vocals and vbr_before is not None:
             info["vocal_to_band_db"] = _r(_vbr(pv, pb * db_to_gain(2 * band_gain_db), act))
             info["vocal_to_band_db_before_balance"] = _r(vbr_before)
+    if focus is not None:
+        if have_band and sr >= 10000:
+            # Dry mono sum, post band gain, before returns and mastering.
+            rest = vocal_bus.mean(axis=1) - lead_mid + band_bus.mean(axis=1)
+            ratio = vocal_to_band_ratio(lead_mid, rest, sr, act, lo=2000.0, hi=5000.0)
+            info["rapid"]["lead_to_rest_2_5khz_db"] = _r(ratio)
+            del rest
+        del lead_mid
     del rev_band
     info["band_gain_db"] = band_gain_db if have_band else None
 
@@ -1872,6 +1939,9 @@ def mix_sources(sources: list[Source], sr: int, *, band_mode: bool, settings: An
         rv *= np.float32(0.6 * reverb_wet)  # effects.apply_reverb's return level
         if band_mode:
             rv = eq(rv, [*RETURN_EQ, *master_eq], sr, threads)
+        if focus is not None:
+            info["rapid"]["reverb_duck_db"] = 4.0
+            rv *= grid_to_samples(db_to_gain(-4.0 * act), len(rv), hop, np.float32)[:, None]
         wet[:len(rv)] += rv
         del rv
     if S.vocal_delay > 0 and np.any(dly_send):

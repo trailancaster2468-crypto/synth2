@@ -713,3 +713,45 @@ def test_backing_warnings_credits_and_sounds_reach_the_render_report(monkeypatch
     # a track subset has no band: none of its notes either
     solo = render_project(_song(), track_ids=[0]).report
     assert "credits" not in solo and not solo["warnings"] and solo["backing"] == []
+
+
+def test_rapid_lead_ducks_layers_closures_and_returns_but_preserves_stem_sum():
+    lead = _sine(420, 1, SR, 0.14)
+    lead[int(0.31 * SR):int(0.34 * SR)] = 0
+    lead[int(0.6 * SR):] = 0
+    other = _sine(560, 1, SR, 0.12)
+    bed = _sine(2600, 1, SR, 0.08)
+    settings = MasterSettings(vocal_balance_db=None, band_glue=0, master_eq=[], band_reverb=0)
+
+    def mix(rapid, threads=1):
+        src = [M.Source("l", "Lead", "vocal", lead, vocal_role="lead", rapid=rapid, reverb_send=0.6),
+               M.Source("h", "Harmony", "vocal", other, vocal_role="harmony"),
+               M.Source("d", "Double", "vocal", other, vocal_role="double:Lead",
+                        overrides={"fx": {"duck_db": 0}}),
+               M.Source("b", "Keys", "backing", np.column_stack((bed, bed)), role="keys")]
+        return M.mix_sources(src, SR, band_mode=True, settings=settings, threads=threads, consume=True)
+
+    old, new, threaded = mix(False), mix(True), mix(True, 3)
+    assert "rapid" not in old.info and np.isfinite(new.info["rapid"]["lead_to_rest_2_5khz_db"])
+    assert np.array_equal(new.dry, threaded.dry)
+    assert np.allclose(sum(new.stems.values()), new.dry, atol=1e-6)
+    for k in ("l", "d"):
+        assert np.array_equal(old.stems[k], new.stems[k])
+    gap = slice(int(0.32 * SR), int(0.33 * SR))
+    line = slice(int(0.15 * SR), int(0.29 * SR))
+    rest = slice(int(0.9 * SR), SR)
+    assert np.std(new.stems["h"][gap]) < 0.65 * np.std(old.stems["h"][gap])
+    assert 0.8 < np.std(new.stems["h"][line]) / np.std(old.stems["h"][line]) < 0.9
+    assert np.std(new.stems["h"][rest]) > 0.99 * np.std(old.stems["h"][rest])
+    assert np.std(new.stems["b"][rest]) > 1.2 * np.std(old.stems["b"][rest])
+    assert np.std(new.wet[line]) < 0.75 * np.std(old.wet[line])
+
+
+def test_rapid_silent_lead_and_no_lead_leave_other_channels_alone():
+    x = _sine(400, 0.5, SR, 0.1)
+    lead = M.Source("l", "Lead", "vocal", x, rapid=True, vocal_role="lead", overrides={"gain_db": -90})
+    harmony = M.Source("h", "Harmony", "vocal", x, rapid=True, vocal_role="harmony")
+    for sources in ([harmony], [lead, harmony]):
+        mixed = M.mix_sources(sources, SR, band_mode=False, settings=MasterSettings())
+        assert "rapid" not in mixed.info
+        assert mixed.vocal_activity.max() > 0.9

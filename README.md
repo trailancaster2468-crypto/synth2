@@ -44,7 +44,7 @@ check its own output with built-in audio analysis.
 |---|---|
 | **Editing** | Notes with pitch, timing and lyrics. Per-note phoneme override and expression attributes (vibrato depth, rate and start, transition time, overshoot, consonant length, tension, breathiness, detune, velocity, language). Multiple tracks. Tempo map. Time signature and key. Undo and redo. |
 | **Lyrics** | English (CMU dictionary plus letter-to-sound fallback, automatic syllable splitting across notes) and Japanese (kana or romaji). `-` melisma, `+` word continuation, `br` breath, `[s t aa r]` explicit phonemes. |
-| **Automatic expression** | "AI tuning" styles (`pop`, `ballad`, `rock`, `jazz`, `rnb`, `soft`, `classical`, `robotic`, `flat`). Portamento with preparation and overshoot, phrase scoops and falls, delayed natural vibrato, pitch drift, phrase dynamics, pitch-dependent tension, automatic breaths. |
+| **Automatic expression** | "AI tuning" styles (`pop`, `ballad`, `rock`, `jazz`, `rnb`, `soft`, `classical`, `rapid`, `robotic`, `flat`). Portamento with preparation and overshoot, phrase scoops and falls, delayed natural vibrato, pitch drift, phrase dynamics, pitch-dependent tension, automatic breaths. |
 | **Parameter lanes** | `pitchDelta` (cents), `loudness` (dB), `tension`, `breathiness`, `gender`, `voicing`, `toneShift`, `vibratoEnv`, with linear, cubic or step interpolation. |
 | **Singing engines** | `formant` (built in) and `neural` (a DiffSinger voicebank, installed with `synth2 models install`). Chosen per project, per track or per render: `auto`, `formant`, `neural`, `neural:<voicebank id>`; `auto` uses the neural engine when it is installed. Quality presets `draft`, `normal`, `high` for the neural engine. See [Singing engines](#singing-engines). |
 | **Voices** | `aurora` (bright female pop), `seraph` (soft breathy female), `atlas` (male tenor), `ember` (warm baritone), `nova` (synthetic vocaloid-style idol), `pixel` (young, high), `basso` (bass). Each can be tweaked per track, and custom voices can be loaded from JSON. On the neural engine every voice is the installed voicebank shifted into that character (`synth2 voices` shows how). |
@@ -179,8 +179,10 @@ Things to know when writing for the neural engine:
   `harmony`, `answer`, `adlib`, `crowd`. Ad-libs (shouts, laughs, "hey") go on
   their own track with `role=adlib`; a double is a copy of the lead's notes
   with `role=double`, and is made from the lead's take.
-- **Fast lyrics are not understood.** Above about 3.5 syllables per second
-  the words blur; `check_project` flags such passages.
+- **Fast lyrics** can blur. `check_project` flags crowded passages for listening
+  using a 3.5 syllables per second guideline from the default bank. For Japanese
+  it counts sung nuclei, including ん and excluding holds and standalone っ.
+  This threshold has not been calibrated separately for Japanese.
 - **The voicebank is one singer.** The seven voices are that singer with a
   different formant shift; the low voices are sung an octave up inside the
   model. The default voicebank's languages are Chinese, Japanese and English.
@@ -190,6 +192,32 @@ Things to know when writing for the neural engine:
 
 The full contract, every `neural.*` parameter, the roles and what is not
 implemented are in [`docs/NEURAL.md`](docs/NEURAL.md).
+
+### Fast Japanese vocals
+
+Choose `rapid` in the Style selector for tight pitch transitions, light vibrato
+and shorter vowel attacks. Set the track role to `lead` to enable lead-based
+mixing as well. For example, here is a short Japanese score at 156 BPM.
+
+```text
+tempo: 156
+track: Lead voice=nova lang=ja style=rapid role=lead reverb=0.1
+r w |
+B4 s き A4 s っ B4 e と D5 e か C#5 s え B4 s る A4 e よ B4 q - r e |
+```
+
+With the vocal chain on, an audible rapid lead makes the lead group control
+the band's existing midrange cut, ducking, automatic balance and effect returns.
+The shared room dips by up to 4 dB. Doubles and harmonies dip by up to 1.5 dB
+under sung lines and another 4.5 dB in short gaps between sounds. Explicit
+`fx.duck_db` overrides on those layers take priority. Set a layer's value to 0
+to leave it alone. Tracks with no lead role keep the usual bus-based mixing.
+
+For a song with backing, compare `report["mix"]["rapid"]["lead_to_rest_2_5khz_db"]`
+across mixes of the same passage. It measures the lead group against the band
+and other vocals in the dry mono sum during active lead frames. A positive value
+means more lead energy in that band. It cannot measure pronunciation. The value
+is null when the signals do not overlap long enough for a comparison.
 
 ## Sampled instruments
 

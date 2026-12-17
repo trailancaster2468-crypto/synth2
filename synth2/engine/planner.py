@@ -19,6 +19,7 @@ from ..phonemes.inventory import Phoneme, get
 from .expression import NoteTiming, Style
 
 PHRASE_GAP = 0.2  # seconds of silence that separate phrases
+RAPID_VOWEL = 0.048  # seconds, limited to half a note in both engines
 MIN_SPAN = 0.03  # seconds: the shortest sung span (vowel + coda) a syllable keeps
 MIN_NOTE = 0.03  # seconds: a note cut shorter than this by an overlapping note is dropped
 
@@ -216,7 +217,11 @@ def plan_track(notes, tempo, language: str, style: Style, rng: np.random.Generat
             last_note_dur = off[prev.notes[-1]] - on[prev.notes[-1]]
             room = gap + 0.55 * last_note_dur
             # the onset consonants never eat the previous syllable's minimum sung span
-            hard = gap + max(0.0, last_note_dur - MIN_SPAN)
+            keep = MIN_SPAN
+            if style.name == "rapid" and not (prev.breath or prev.closure):
+                # Protect the preceding nucleus (including syllabic N) on fast runs.
+                keep = max(keep, min(RAPID_VOWEL, last_note_dur * 0.5))
+            hard = gap + max(0.0, last_note_dur - keep)
         scale = min(1.0, room / d_on)
         u.lead = min(d_on * max(scale, 0.3), hard)
 

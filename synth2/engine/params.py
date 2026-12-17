@@ -114,7 +114,7 @@ FRIC_OFFSET_DB = 11.0
 
 def build_params(plan: Plan, t: np.ndarray, voice, pitch_semitones: np.ndarray, loud_db: np.ndarray,
                  tension: np.ndarray, breath: np.ndarray, gender: np.ndarray, tone_shift: np.ndarray,
-                 voicing: np.ndarray) -> FrameParams:
+                 voicing: np.ndarray, *, rapid: bool = False) -> FrameParams:
     n = len(t)
     fp = (t[1] - t[0]) if n > 1 else 0.003
     t0 = t[0]
@@ -177,17 +177,20 @@ def build_params(plan: Plan, t: np.ndarray, voice, pitch_semitones: np.ndarray, 
     for u in plan.units:
         if u.breath:
             continue
+        # Short notes can otherwise spend their entire vowel inside the two ramps.
+        attack = min(0.035, (u.end - u.start) * 0.18) if rapid else 0.06
+        release = min(0.045, (u.end - u.start) * 0.22) if rapid else 0.07
         if u.phrase_start and u.lead <= 0.0:
-            ramp(u.start - 0.01, u.start + 0.06, lambda x: x ** 1.5)
+            ramp(u.start - 0.01, u.start + attack, lambda x: x ** 1.5)
         elif u.phrase_start:
             a = u.start - u.lead
             ramp(a, a + min(0.03, 0.5 * u.lead), lambda x: x)
         if u.phrase_end:
-            ramp(u.end - 0.07, u.end + 0.005, lambda x: (1.0 - x) ** 0.8)
+            ramp(u.end - release, u.end + 0.005, lambda x: (1.0 - x) ** 0.8)
 
     # smoothing (in frames)
     ms = lambda x: x / 1000.0 / fp  # noqa: E731
-    F = np.stack([_hann_smooth(np.log(_fill_nan(F[:, k], NEUTRAL[k])), ms(36)) for k in range(3)], axis=1)
+    F = np.stack([_hann_smooth(np.log(_fill_nan(F[:, k], NEUTRAL[k])), ms(23 if rapid else 36)) for k in range(3)], axis=1)
     F = np.exp(F)
     voiced = _hann_smooth(voiced, ms(14)) * env
     asp_s = _hann_smooth(asp, ms(12))
@@ -199,6 +202,11 @@ def build_params(plan: Plan, t: np.ndarray, voice, pitch_semitones: np.ndarray, 
     fric_bw = _fill_nan(fric_bw, 3000.0)
     nasal = _hann_smooth(nasal, ms(24))
     nzero = _fill_nan(nzero, 1500.0)
+
+    if rapid:
+        # Bring out stop releases more than sustained sibilants.
+        fric *= np.where(sharp, 1.35, 1.10)
+        asp *= 1.18
 
     # voice & gender scaling of the vocal tract
     f0 = 440.0 * 2.0 ** ((pitch_semitones - 69.0) / 12.0)
@@ -221,6 +229,10 @@ def build_params(plan: Plan, t: np.ndarray, voice, pitch_semitones: np.ndarray, 
         np.full(n, 200.0),
         np.full(n, 270.0),
     ], axis=1) * bscale[:, None]
+
+    if rapid:
+        # Spread the lowest resonance across more harmonics at high pitches.
+        B[:, 0] += 0.24 * np.maximum(f0 - 260.0, 0.0)
 
     return FrameParams(
         t0=t0, frame_period=fp, f0=f0, formants=formants, bandwidths=B, voiced=voiced, asp=asp,

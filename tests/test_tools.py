@@ -1635,3 +1635,11 @@ def test_real_neural_render_through_the_render_tool(auto_engine, monkeypatch, tm
     assert (tmp_path / "real.wav").stat().st_size > 10000
     analysis = call_tool(s, "analyze_render", {"include_pitch": False})
     assert analysis["audio"]["duration_s"] > 1.0 and analysis["audio"]["peak_db"] > -30
+
+
+def test_japanese_rate_uses_sung_nuclei():
+    from synth2.ai.tools import _syllables
+    from synth2.score import parse_score
+
+    track = parse_score("track: Lead lang=ja\nC4 e きって D4 s ん E4 s っ F4 s せ F4 s ー G4 e br").tracks[0]
+    assert [(n.lyric, k) for n, k in _syllables(track, track.notes)] == [("きって", 2), ("ん", 1), ("せ", 1)]

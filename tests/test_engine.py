@@ -891,3 +891,16 @@ def test_a_sound_that_is_not_installed_is_reported_once_in_the_arrangers_own_wor
     assert sorted(w for w in rep["warnings"] if "plays instead" in w) == sorted(want)
     assert "credits" not in rep and all("sound" not in b for b in rep["backing"])
     assert {b["name"].split()[0] for b in rep["backing"]} == {"keys", "drums", "bass"}
+
+
+def test_rapid_preserves_short_vowels_nasal_closure_and_held_note():
+    notes = [(1 + i / 4, 0.25, 70, lyric) for i, lyric in enumerate("あしんせってー")]
+    plan, _ = _plan(notes, language="ja", bpm=156, style="rapid")
+    _assert_no_overlaps(plan)
+    assert plan.units[-1].notes == [5, 6]
+    assert plan.units[4].closure and plan.units[2].nuclei == [["N"]]
+    for i in (0, 2):
+        assert plan.units[i + 1].start - plan.units[i + 1].lead - plan.units[i].start >= 0.048 - 1e-8
+    plain, _ = _plan(notes, language="ja", bpm=156)
+    assert plan.units[1].lead < plain.units[1].lead
+    assert plan.units[5].lead == plain.units[5].lead

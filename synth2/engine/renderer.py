@@ -186,7 +186,7 @@ class FormantBackend:
         tension = np.clip(tension + voice.tension + curves["tension"], -1, 1)
         breath = np.clip(breath + voice.breathiness + curves["breathiness"], -1, 1)
         params = build_params(plan, t, voice, pitch, loud, tension, breath, curves["gender"],
-                              curves["toneShift"], curves["voicing"])
+                              curves["toneShift"], curves["voicing"], rapid=style.name == "rapid")
         audio = synthesize(params, voice, sr, rng)
         # the vocoder's sample 0 is frame k0 (absolute sample k0 * hop): crop to [t0, t1)
         off = 0 if note_range is None else int(round(t0 * sr)) - k0 * hop
@@ -464,6 +464,7 @@ def _render_project(project: Project, sample_rate, track_ids, start_beat, end_be
             key=tr.id, name=tr.name, kind="vocal", audio=mixing.Sparse.from_dense(mono, length=n_all),
             gain_db=tr.gain_db, pan=tr.pan, reverb_send=tr.reverb_send, delay_send=1.0,
             lowest_hz=440.0 * 2 ** ((low - 69) / 12.0), overrides=_overrides(mo, tr.id, tr.name),
+            rapid=tr.style == "rapid",
             engine=str(rep["engine"]), vocal_role=str(getattr(tr, "role", "") or ""),
             dial=str(neural.get("dial") or ""), copy_of=neural.get("copy_of") or None))
         del mono
